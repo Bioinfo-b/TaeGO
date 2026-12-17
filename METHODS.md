@@ -1,4 +1,4 @@
-# TaeGO 2.0.0 Methods and Evidence Contract
+# TaeGO 2.1.0 Methods and Evidence Contract
 
 ## 1. Overview
 
@@ -11,7 +11,7 @@ TaeGO provides two analysis modes:
 
 Both workflows perform final enrichment analysis in wheat gene space.
 
-The methods described here define the scientific scope, annotation sources, statistical framework and interpretation boundaries of TaeGO 2.0.0.
+The methods described here define the scientific scope, annotation sources, statistical framework and interpretation boundaries of TaeGO 2.1.0.
 
 For installation and command examples, see [INSTALL.md](INSTALL.md) and
 [docs/USAGE.md](docs/USAGE.md). This document records the analysis contract;
@@ -39,31 +39,42 @@ TaeGO uses an expanded wheat annotation resource assembled from multiple traceab
 
 These sources are combined at the wheat gene-to-GO level before enrichment analysis.
 
-The expanded annotation resource is designed to increase functional coverage while maintaining source provenance.
+The archived June protocol reports InterProScan 5.76-107.0, eggNOG-mapper
+2.1.13 (eggNOG 5.0.2), rice IRGSP-1.0 and Arabidopsis TAIR10 (Ensembl
+Plants r62), maize GAMER B73 RefGen v4, and GeneTribe best homologs
+(archived forward rows labelled RBH only; multiple wheat queries can
+share a donor). See [source audit and reconstruction limits](docs/SIX_SOURCES.md).
+The six input tables
+were not regenerated from sequence. Starting from their concatenation,
+3,938,476 records yield 3,116,380 distinct pairs. Gene-level masks retain
+overlapping source support. These are not six independent experiments.
 
 ## 4. GO term propagation
 
-Positive GO annotations are expanded to parent GO terms using GO database hierarchy information.
-
-This follows the Gene Ontology true-path interpretation, where annotations can contribute to more general biological categories through applicable parent relationships.
-
-GO hierarchy information is obtained from GO.db within the validated Bioconductor runtime.
+The frozen resource uses GO.db 3.20.0 BP, MF and CC ancestor maps, retaining
+each input term and removing the synthetic 'all' node. This reproduces
+the historical expansion; it is not a new traversal restricted to is_a
+and part_of. Inputs may already contain inherited terms. Missing GO names or
+ontology assignments are excluded. See [filtering and reconstruction](docs/WHEAT_GO_TAXON_FILTER.md).
 
 ## 5. Statistical framework
 
-TaeGO performs hypergeometric over-representation analysis for GO enrichment.
+Use the tested gene universe for a custom background. For each ontology,
+intersect it with genes having at least one retained annotation in that
+ontology (N), then restrict the foreground to this universe (n). For each
+term, count distinct background (M) and foreground (k) wheat genes.
+Default size eligibility 5 <= M <= 1200 is a historical choice, not a
+universal biological cutoff. Set bounds before viewing results. The
+one-sided probability is stats::phyper(k-1, M, N-M, n, lower.tail=FALSE).
 
-Statistical settings:
-
-- Test: hypergeometric ORA.
-- GO categories: Biological Process, Molecular Function and Cellular Component analyzed separately.
-- Multiple testing correction: Benjamini-Hochberg correction.
-- Gene-set size range: minGSSize 5 and maxGSSize 1200.
-- Significance threshold: adjusted P value < 0.05.
-
-The statistical unit of enrichment is the wheat gene-to-GO relationship table.
-
-For experiments with a defined tested gene universe, users should provide an appropriate background set.
+Apply Benjamini-Hochberg within each ontology per species and evidence
+view. Standard mode includes zero overlaps at P=1 via p.adjust(n=m),
+where m counts all eligible terms. Legacy mode adjusts only hits and
+can be anticonservative. It does not restore historical annotations.
+CSV files report positive hits; use adjusted P < 0.05. The auxiliary
+qvalue estimate (lambda 0.05) may be unavailable and is not a decision
+criterion. Separate analyses do not control pooled FDR. No correction
+for LD, gene length or correlated homoeologs is implied.
 
 ## 6. Wheat-mammal conserved functional projection
 
@@ -101,7 +112,14 @@ The primary conserved-function projection uses experimentally supported evidence
 
     IDA, IEP, IGI, IMP, IPI
 
-A separate allEvidence output can retain broader annotation evidence as a reference view.
+Both modes use GOALL and EVIDENCEALL via Ensembl IDs in OrgDb 3.20.0;
+terms may themselves be inherited. Experimental mode also excludes
+GO:0005515. The evidence subset is informed by GO_REF:0000107; this
+is not the GOA pipeline. allEvidence is a sensitivity analysis including
+electronic evidence. Both exclude positive and negative wheat taxon conflicts.
+Ambiguous Entrez bridges are counted, not eliminated. The number of donor
+genes is reported separately. One donor may project to many wheat genes;
+these are not independent demonstrations of conservation.
 
 The evidence selection is designed to prioritize experimentally supported functional knowledge during projection.
 
@@ -117,7 +135,7 @@ TaeGO does not introduce arbitrary biological filtering rules without documented
 
 ## 10. Runtime and software references
 
-TaeGO 2.0.0 uses a frozen R/Bioconductor runtime defined in environment.yml.
+TaeGO 2.1.0 specifies a reference R/Bioconductor runtime defined in environment.yml.
 
 The environment file pins the principal runtime packages used for validation;
 it is not a complete lockfile for every transitive package. Record
@@ -125,11 +143,15 @@ it is not a complete lockfile for every transitive package. Record
 
 Core software components include:
 
-- clusterProfiler for enrichment analysis.
+- R stats for the hypergeometric tail and BH correction; qvalue for auxiliary estimates.
 - GO.db for Gene Ontology hierarchy information.
 - AnnotationDbi and organism annotation packages for functional annotation access.
 
 ## 11. References
+
+- [GO taxon constraints](https://geneontology.org/docs/taxon-constraints/), [GO enrichment](https://geneontology.org/docs/go-enrichment-analysis/), [GO_REF:0000107](https://geneontology.org/GO_REF/0000107).
+- [GeneTribe](https://doi.org/10.1016/j.molp.2020.09.019); [eggNOG-mapper v2](https://doi.org/10.1093/molbev/msab293); [InterPro2GO](https://www.ebi.ac.uk/GOA/InterPro2GO).
+- [Benjamini & Hochberg 1995](https://doi.org/10.1111/j.2517-6161.1995.tb02031.x); [Bourgon et al. 2010](https://pubmed.ncbi.nlm.nih.gov/20460310/).
 
 - Yu G, Wang L-G, Han Y, He Q-Y. 2012. [clusterProfiler: an R Package for Comparing Biological Themes Among Gene Clusters](https://doi.org/10.1089/omi.2011.0118). *OMICS* 16:284-287.
 - [Gene Ontology Consortium. Gene Ontology annotation and data resources](https://geneontology.org/docs/go-annotations/).

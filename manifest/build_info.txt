@@ -1,0 +1,6 @@
+Version: 2.1.0
+Source baseline: Bioinfo-b/TaeGO 59a2d87bd8f9e38872fdc38b2abaa8dfd3103bfb
+Annotation: frozen v2.0.0 plus row-aligned input/ancestor support masks
+Taxon snapshot: GO 2024-09-08
+Data recipes: tools/build_taxon.py, tools/trace_sources.py
+Derived from: 2.1.0-rc.2; six-source reconstruction and reverse file coverage verified

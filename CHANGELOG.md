@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.1.0
+
+- The default BH correction includes all size-eligible terms per ontology.
+  This changes significance relative to 2.0.0. Use --adjust-scope legacy
+  for a hit-only comparison on updated data, not to restore 2.0.0.
+- Correct wheat animal-term coverage and retain other conflicts with flags.
+- Add pre-propagation and ancestor provenance, donor and ID diagnostics,
+  input hashes and explicit test-family counts.
+- Verify all six source sets against retained upstream outputs; document
+  the full reverse relationship check and its limits in docs/SIX_SOURCES.md.
+- Retain the RC2 annotation tables and statistical implementation.
+
+## 2.1.0-rc.2 — candidate
+
+- Add checksums of each foreground and custom background to both workflows.
+- Document the difference between historical protocol and archived RBH labels.
+  Add an optional six-source reconstruction test and check the full exclusion
+  list in regression. Frozen data and statistical rules are unchanged.
+
+## 2.1.0-rc.1 — candidate
+
+- Classify the complete wheat GO universe. Remove 236 additional terms with
+  positive animal-lineage restrictions. Flag other wheat conflicts separately.
+- Restore six-source support before and after ancestor expansion.
+- Compute standard BH using every eligible term by default. Expose both BH
+  columns, family sizes and configurable size bounds. This changes results.
+- Report donor multiplicity, bridge ambiguity, unmapped LC inputs and empty families.
+- Validate critical resources at runtime, protect existing runs and support strict doctor checks.
+
 ## 2.0.0
 
 ### Scientific workflow
@@ -17,7 +46,8 @@
 
 - Tested against the 5,722-gene wheat regression set that previously exposed
   animal-specific GO terms.
-- No animal-exclusive GO terms remained in the final wheat enrichment tables.
+- The original frozen list had no hits in the final tables. A later full audit
+  found 59 additional animal-restricted hits in all.csv, none in sig.csv.
 - The filtering resource is frozen from the official GO taxon-compatibility
   snapshot dated 2024-09-08.
 
