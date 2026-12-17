@@ -22,9 +22,44 @@ Human and mouse are analyzed independently when `--target both` is selected.
 
 ## Installation
 
-Follow [INSTALL.md](INSTALL.md) with the **matching v2.1.0** source, environment.yml,
-installer and checksum. Use the versioned [release assets](https://github.com/Bioinfo-b/TaeGO/releases/tag/v2.1.0).
-The repository alone does not include the row-aligned annotation and source matrices.
+### Quick install (Linux x86_64)
+
+Use Bash with Git, curl, GNU coreutils, tar, gzip and micromamba available.
+Run the block as a regular user in a writable directory with a **new**
+checkout and environment name. It installs R and Bioconductor first, then
+the analysis scripts and data from the [v2.1.0 installer](https://github.com/Bioinfo-b/TaeGO/releases/tag/v2.1.0).
+The source archive alone lacks the full annotation and its source index.
+
+```bash
+(
+  set -euo pipefail
+  git clone --depth 1 --branch v2.1.0 https://github.com/Bioinfo-b/TaeGO.git TaeGO-2.1.0
+  cd TaeGO-2.1.0
+  pkg=TaeGO-2.1.0-Linux-x86_64.sh
+  curl -fL --retry 4 --retry-all-errors --connect-timeout 30 -o "$pkg" \
+    "https://github.com/Bioinfo-b/TaeGO/releases/download/v2.1.0/$pkg"
+  sha256sum -c "$pkg.sha256"
+  micromamba create -y -n taego-2.1.0 -f environment.yml
+  micromamba run -n taego-2.1.0 bash scripts/install_bioc_data.sh
+  micromamba run -n taego-2.1.0 bash "$pkg"
+  micromamba run -n taego-2.1.0 taego -v
+  micromamba run -n taego-2.1.0 taego validate
+  micromamba run -n taego-2.1.0 taego doctor --strict
+)
+```
+
+The tagged checkout already contains the checksum. Use curl 7.71+ for
+`--retry-all-errors`. After a successful install, activate the environment
+in a micromamba-initialized shell and confirm that `taego -v` reports **2.1.0**:
+
+```bash
+micromamba activate taego-2.1.0
+command -v taego
+taego -v
+```
+
+Alternatively, prefix each command with `micromamba run -n taego-2.1.0`.
+See [INSTALL.md](INSTALL.md) for local files and shared installations.
 
 **Statistical change:** standard BH now includes all eligible terms in each
 ontology, including zero overlaps. Both workflows report both adjustments.
@@ -51,7 +86,8 @@ taego wheat -i genes.txt -b background.txt -o results/wheat_with_background
 
 ### Wheat–mammal conserved-function projection
 
-Run human and mouse independently:
+Each target produces two sets of results: `experimental` (primary analysis)
+and `allEvidence` (sensitivity analysis). Run human and mouse independently:
 
 ```bash
 taego wheat-mammal -i genes.txt -o results/mammal_human -t human
@@ -72,7 +108,9 @@ examples.
 Input files are one gene identifier per line. Empty lines and duplicate IDs are
 handled by the analysis scripts; keep identifiers in the canonical IWGSC
 RefSeq v2.1 wheat namespace. A background file, when supplied, must use the
-same wheat identifier namespace.
+same wheat identifier namespace. Use the tested gene universe for custom
+backgrounds. The frozen annotation does not cover low-confidence (LC) IDs;
+do not remove the LC suffix to force a match.
 
 Wheat runs commonly produce:
 
@@ -81,7 +119,16 @@ Wheat runs commonly produce:
 <prefix>_sig.csv
 <prefix>_input_summary.tsv
 <prefix>_unmapped_genes.txt
+<prefix>_unmapped_reasons.tsv
+<prefix>_foreground_sources.tsv
+<prefix>_families.tsv
+<prefix>_run_metadata.tsv
+<prefix>_complete
 ```
+
+Check `_families.tsv` for test status and the full BH denominator. The
+`_all.csv` table shows positive overlaps only. For mammalian projections,
+look for separate files per target and evidence mode.
 
 Mammal projection runs additionally produce projected annotation tables,
 mapping audit files, and run summaries. The final statistical unit for both
