@@ -32,7 +32,15 @@ def main():
     assert len(go_ids) == len(set(go_ids)), "GO IDs are duplicated"
     assert all(row["status"] == "BLOCK_IN_TAXON" for row in rows)
     assert all(row["filter_rule"] == EXPECTED_RULE for row in rows)
-    assert "GO:0030594" in set(go_ids)
+    assert len(go_ids) == 2115
+    with (ROOT / "data/wheat_plant_taxon_audit_2024-09-08.tsv").open() as f:
+        plant = list(csv.DictReader(f, delimiter="\t"))
+    ids = {a["GO"] for a in plant}
+    assert len(ids) == len(plant) == 14157
+    blocked = {a["GO"] for a in plant if a["animal_exclusive"] == "1"}
+    assert len(blocked) == 1062 and blocked == ids.intersection(go_ids)
+    assert {"GO:0030594", "GO:0001745", "GO:0002119"} <= blocked
+    assert {"GO:0008066", "GO:0009507", "GO:0005813"} <= (ids - blocked)
 
     with FIXTURE_FILE.open(encoding="utf-8") as handle:
         genes = [line.strip() for line in handle if line.strip()]

@@ -23,3 +23,11 @@ installer/
 .DS_Store
 *.swp
 *.swo
+
+# Release-only, row-aligned data
+data/wheat_union6_propagated_gene2go.tsv
+data/origins.bin.gz
+__pycache__/
+/TaeGO-*-Linux-x86_64.sh
+/TaeGO-*.patch
+/dist/

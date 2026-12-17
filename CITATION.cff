@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "Cite the specific TaeGO version and record reference database versions."
+title: "TaeGO: Triticum aestivum Gene Ontology toolkit"
+type: software
+version: "2.1.0"
+authors:
+  - given-names: Haitao
+    family-names: Dong
+  - given-names: Hui
+    family-names: Ren
+repository-code: "https://github.com/Bioinfo-b/TaeGO"

@@ -2,7 +2,7 @@
 
 **TaeGO — Triticum aestivum Gene Ontology toolkit**
 
-Release **v2.0.0** · Linux x86_64
+Release **v2.1.0** · Linux x86_64
 
 [![Latest release](https://img.shields.io/github/v/release/Bioinfo-b/TaeGO?label=Latest%20release&sort=semver)](https://github.com/Bioinfo-b/TaeGO/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-informational)](https://github.com/Bioinfo-b/TaeGO)
@@ -20,65 +20,16 @@ wheat gene space and provides two workflows:
 
 Human and mouse are analyzed independently when `--target both` is selected.
 
-## 🚀 Install on a fresh Linux server
+## Installation
 
-The commands below are the standard user-local installation path. They assume
-an Ubuntu-like Linux x86_64 server and do not require root access.
+Follow [INSTALL.md](INSTALL.md) with the **matching v2.1.0** source, environment.yml,
+installer and checksum. Use the versioned [release assets](https://github.com/Bioinfo-b/TaeGO/releases/tag/v2.1.0).
+The repository alone does not include the row-aligned annotation and source matrices.
 
-### 1. Check the platform
-
-```bash
-uname -m
-# Expected: x86_64
-```
-
-### 2. Install micromamba
-
-```bash
-mkdir -p "$HOME/.local/bin"
-curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
-  | tar -xvj -C "$HOME/.local/bin" --strip-components=1 bin/micromamba
-export PATH="$HOME/.local/bin:$PATH"
-eval "$(micromamba shell hook --shell bash)"
-micromamba shell init --shell bash --root-prefix "$HOME/micromamba"
-source "$HOME/.bashrc"
-```
-
-### 3. Create the validated TaeGO environment
-
-```bash
-git clone https://github.com/Bioinfo-b/TaeGO.git
-cd TaeGO
-micromamba create -n taego -f environment.yml -y
-micromamba activate taego
-bash scripts/install_bioc_data.sh
-```
-
-### 4. Download, verify, and install TaeGO
-
-```bash
-mkdir -p "$HOME/taego-downloads/2.0.0"
-cd "$HOME/taego-downloads/2.0.0"
-
-curl -LO https://github.com/Bioinfo-b/TaeGO/releases/download/v2.0.0/TaeGO-2.0.0-Linux-x86_64.sh
-curl -LO https://github.com/Bioinfo-b/TaeGO/releases/download/v2.0.0/TaeGO-2.0.0-Linux-x86_64.sh.sha256
-
-sha256sum -c TaeGO-2.0.0-Linux-x86_64.sh.sha256
-bash TaeGO-2.0.0-Linux-x86_64.sh --prefix "$CONDA_PREFIX"
-hash -r
-```
-
-### 5. Verify the installation
-
-```bash
-taego -v
-taego doctor
-taego validate
-```
-
-All three checks should complete successfully before analysis. If you need a
-system-wide installation for multiple users, follow the administrator section
-in [INSTALL.md](INSTALL.md).
+**Statistical change:** standard BH now includes all eligible terms in each
+ontology, including zero overlaps. Both workflows report both adjustments.
+Use `--adjust-scope legacy` only for a comparison on the updated resources.
+See [taxon filtering](docs/WHEAT_GO_TAXON_FILTER.md) and [methods](METHODS.md).
 
 ## ⚡ Quick start
 
@@ -148,14 +99,14 @@ taego citation
 
 ## 📚 Documentation
 
-- [INSTALL.md](INSTALL.md) — complete installation, administrator deployment,
-  upgrade, and troubleshooting guide.
+- [INSTALL.md](INSTALL.md) — isolated installation and verification.
 - [docs/USAGE.md](docs/USAGE.md) — input format, commands, outputs, and
   interpretation guide.
 - [METHODS.md](METHODS.md) — scientific methods, annotation sources, and
   references.
 - [docs/MAPPING_SCHEMA.md](docs/MAPPING_SCHEMA.md) — wheat–mammal mapping
   fields and provenance semantics.
+- [Six-source evidence](docs/SIX_SOURCES.md) — protocol, mapping checks and limits.
 - [CHANGELOG.md](CHANGELOG.md) — release history.
 
 ## 🧬 Scientific scope

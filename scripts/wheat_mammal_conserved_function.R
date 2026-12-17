@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # ============================================================
-# TaeGO 2.0.0 Part B: animal-derived conserved-function GO projection to wheat
+# TaeGO 2.1.0 Part B: animal-derived conserved-function GO projection to wheat
 #
 # Scientific question (restored from the original Part B design):
 #   use detailed human/mouse GO knowledge to annotate orthologous wheat genes,
@@ -24,14 +24,7 @@
 #
 # Enrichment framework:
 #   wheat-space hypergeometric ORA, BP/MF/CC separate BH correction,
-#   minGSSize=5, maxGSSize=1200, FDR<0.05. These settings are the same
-#   TGT-calibrated wheat-space enrichment framework used by TaeGO Part A.
-#
-# Historical preservation:
-#   - TaeGO 1.0.0 Part B is preserved in scripts/partB_animal_projection_enrichment.R
-#     and remains preserved in the TaeGO 1.0.0 legacy source archive.
-#   - the temporary 1.1.0 XGSA candidate is preserved under docs/legacy/ and is
-#     not the publication-primary Part B analysis.
+#   Defaults 5-1200. Standard BH includes eligible zero-hit terms.
 #
 # Usage (internal R interface):
 #   Rscript wheat_mammal_conserved_function.R <foreground> <output_prefix>
@@ -39,7 +32,6 @@
 # ============================================================
 
 suppressMessages({
-  library(clusterProfiler)
   library(GO.db)
   library(dplyr)
   library(org.Hs.eg.db)
@@ -47,9 +39,7 @@ suppressMessages({
   library(AnnotationDbi)
 })
 
-TAEGO_VERSION <- "2.0.0"
-MIN_GS <- 5
-MAX_GS <- 1200
+TAEGO_VERSION <- "2.1.0"
 FDR_CUTOFF <- 0.05
 GOA_PRIMARY_CODES <- c("IDA","IEP","IGI","IMP","IPI")
 PROTEIN_BINDING_GO <- "GO:0005515"
@@ -68,19 +58,6 @@ get_script_dir <- function() {
   getwd()
 }
 
-read_gene_list <- function(path) {
-  raw <- readLines(path, warn=FALSE)
-  cleaned <- trimws(raw)
-  cleaned <- cleaned[!is.na(cleaned) & nzchar(cleaned)]
-  genes <- unique(cleaned)
-  list(
-    raw_count=length(raw),
-    nonempty_count=length(cleaned),
-    unique_count=length(genes),
-    duplicate_count=length(cleaned)-length(genes),
-    genes=genes
-  )
-}
 
 as_flag <- function(x) {
   toupper(trimws(as.character(x))) %in% c("1","TRUE","T","YES","Y")
@@ -108,6 +85,9 @@ empty_result <- function() {
     ONTOLOGY=character(), ID=character(), Description=character(),
     GeneRatio=character(), BgRatio=character(), pvalue=numeric(),
     p.adjust=numeric(), qvalue=numeric(), Count=integer(), geneID=character(),
+    N=integer(), n=integer(), M=integer(), k=integer(), FoldEnrichment=numeric(),
+    eligible_terms=integer(), hit_terms=integer(), BH_standard=numeric(),
+    BH_legacy=numeric(), adjust_scope=character(),
     stringsAsFactors=FALSE
   )
 }
@@ -125,33 +105,20 @@ read_route_projection <- function(path) {
     stop("Route-separated projection table has incompatible schema: ", basename(path))
   }
 
-  expanded <- lapply(seq_len(nrow(raw)), function(i) {
-    target_genes <- split_semicolon_ids(raw$target_ensembl_gene[i])
-    if (length(target_genes) == 0) target_genes <- ""
-    data.frame(
-      wheat_v21=rep(raw$wheat_v21[i], length(target_genes)),
-      target_ensembl_gene=target_genes,
-      target_omaid=rep(raw$target_omaid[i], length(target_genes)),
-      target_uniprot=rep(raw$target_uniprot[i], length(target_genes)),
-      direct_present=rep(as_flag(raw$direct_present[i]), length(target_genes)),
-      direct_rel_type=rep(raw$direct_rel_type[i], length(target_genes)),
-      rice_support=rep(as_flag(raw$rice_support[i]), length(target_genes)),
-      rice_rel_type=rep(raw$rice_rel_type[i], length(target_genes)),
-      maize_support=rep(as_flag(raw$maize_support[i]), length(target_genes)),
-      maize_rel_type=rep(raw$maize_rel_type[i], length(target_genes)),
-      arabidopsis_support=rep(as_flag(raw$arabidopsis_support[i]), length(target_genes)),
-      arabidopsis_rel_type=rep(raw$arabidopsis_rel_type[i], length(target_genes)),
-      relay_support_n=rep(as.integer(raw$relay_support_n[i]), length(target_genes)),
-      evidence_routes=if ("evidence_routes" %in% colnames(raw))
-        rep(raw$evidence_routes[i], length(target_genes)) else rep("", length(target_genes)),
-      stringsAsFactors=FALSE
-    )
+  ids <- lapply(raw$target_ensembl_gene, function(x) {
+    values <- split_semicolon_ids(x)
+    if (length(values)) values else ""
   })
-  bind_rows(expanded) %>% distinct()
+  expanded <- raw[rep(seq_len(nrow(raw)), lengths(ids)),c(required,intersect("evidence_routes",names(raw)))]
+  expanded$target_ensembl_gene <- unlist(ids,use.names=FALSE)
+  for (col in c("direct_present","rice_support","maize_support","arabidopsis_support")) {
+    expanded[[col]] <- as_flag(expanded[[col]])
+  }
+  if (!"evidence_routes" %in% names(expanded)) expanded$evidence_routes <- ""
+  distinct(expanded)
 }
 
-get_animal_go <- function(orgdb, evidence_mode) {
-  keys_ens <- keys(orgdb, keytype="ENSEMBL")
+get_animal_go <- function(orgdb,evidence_mode,keys_ens) {
   df <- AnnotationDbi::select(
     orgdb,
     keys=keys_ens,
@@ -184,21 +151,29 @@ build_projected_wheat_go <- function(route, animal_go) {
     dplyr::filter(direct_present, nzchar(target_ensembl_gene)) %>%
     distinct()
 
-  projected_full <- direct %>%
-    inner_join(animal_go, by="target_ensembl_gene", relationship="many-to-many") %>%
-    dplyr::select(
-      wheat_v21, target_ensembl_gene, target_omaid, target_uniprot,
-      direct_rel_type, rice_support, rice_rel_type, maize_support, maize_rel_type,
-      arabidopsis_support, arabidopsis_rel_type, relay_support_n, evidence_routes,
-      GO, EVIDENCE, ONTOLOGY
-    ) %>%
-    distinct()
-
+  # Both inputs are already unique. Store row keys instead of copying every
+  # UniProt string and route column across millions of background links.
+  projected_full <- inner_join(
+    data.frame(wheat_v21=direct$wheat_v21,target_ensembl_gene=direct$target_ensembl_gene,
+               route_id=seq_len(nrow(direct))),
+    data.frame(target_ensembl_gene=animal_go$target_ensembl_gene, GO=animal_go$GO,
+               ONTOLOGY=animal_go$ONTOLOGY, annotation_id=seq_len(nrow(animal_go))),
+    by="target_ensembl_gene",relationship="many-to-many")
   wheat_go <- projected_full %>%
     dplyr::select(wheat=wheat_v21, go=GO, ont=ONTOLOGY) %>%
     distinct()
 
-  list(full=projected_full, wheat_go=wheat_go)
+  list(full=projected_full, wheat_go=wheat_go,direct=direct)
+}
+
+expand_foreground <- function(links,fg,direct,annotations) {
+  i <- which(links$wheat_v21 %in% fg)
+  ans <- cbind(direct[links$route_id[i],c("wheat_v21","target_ensembl_gene","target_omaid",
+    "target_uniprot","direct_rel_type","rice_support","rice_rel_type","maize_support",
+    "maize_rel_type","arabidopsis_support","arabidopsis_rel_type","relay_support_n","evidence_routes")],
+    annotations[links$annotation_id[i],c("GO","EVIDENCE","ONTOLOGY")])
+  rownames(ans) <- NULL
+  ans
 }
 
 read_taxon_compatibility <- function(path) {
@@ -315,47 +290,13 @@ apply_taxon_compatibility <- function(projected, compatibility) {
     )
   }
 
-  full_status <- compatibility %>%
-    dplyr::select(
-      GO,
-      taxon_status=status
-    )
-
-  wheat_status <- compatibility %>%
-    dplyr::select(
-      go=GO,
-      taxon_status=status
-    )
-
-  annotated_full <- projected$full %>%
-    left_join(
-      full_status,
-      by="GO",
-      relationship="many-to-one"
-    )
-
-  annotated_wheat_go <- projected$wheat_go %>%
-    left_join(
-      wheat_status,
-      by="go",
-      relationship="many-to-one"
-    )
-
-  if (any(is.na(annotated_full$taxon_status)) ||
-      any(is.na(annotated_wheat_go$taxon_status))) {
-    stop("GO term(s) missing from frozen taxon compatibility resource")
-  }
-
-  filtered_full <- annotated_full %>%
-    dplyr::filter(taxon_status %in% allowed_status) %>%
-    dplyr::select(-taxon_status) %>%
-    distinct()
-
-  filtered_wheat_go <- annotated_wheat_go %>%
-    dplyr::filter(taxon_status %in% allowed_status) %>%
-    dplyr::select(-taxon_status) %>%
-    distinct()
-
+  st <- compatibility$status[match(projected$full$GO,compatibility$GO)]
+  annotated_full <- data.frame(taxon_status=st)
+  annotated_wheat_go <- projected$wheat_go
+  annotated_wheat_go$taxon_status <- compatibility$status[match(annotated_wheat_go$go,compatibility$GO)]
+  if (anyNA(st) || anyNA(annotated_wheat_go$taxon_status)) stop("Missing GO compatibility")
+  filtered_full <- projected$full[st %in% allowed_status,,drop=FALSE]
+  filtered_wheat_go <- projected$wheat_go[annotated_wheat_go$taxon_status %in% allowed_status,,drop=FALSE]
   list(
     raw_full = projected$full,
     raw_wheat_go = projected$wheat_go,
@@ -420,54 +361,16 @@ build_taxon_filter_audit <- function(projected) {
   audit
 }
 
-run_wheat_space_ora <- function(wheat_go, foreground, background_requested=NULL) {
+run_wheat_space_ora <- function(wheat_go, foreground, background_requested=NULL,prefix) {
   if (nrow(wheat_go) == 0) return(list(all=empty_result(), background=character(), foreground=character()))
 
   annotated_wheat <- unique(wheat_go$wheat)
   bg_use <- if (is.null(background_requested)) annotated_wheat else intersect(background_requested, annotated_wheat)
   fg_use <- intersect(foreground, bg_use)
 
-  if (length(fg_use) == 0 || length(bg_use) == 0) {
-    return(list(all=empty_result(), background=bg_use, foreground=fg_use))
-  }
-
-  go_name <- AnnotationDbi::select(
-    GO.db, keys=unique(wheat_go$go), columns="TERM", keytype="GOID"
-  )
-
-  res_all <- list()
-  for (o in c("BP","MF","CC")) {
-    sub <- wheat_go %>% dplyr::filter(ont == o)
-    if (nrow(sub) == 0) next
-    T2G <- sub %>% dplyr::select(go, wheat) %>% distinct() %>% setNames(c("term","gene"))
-    T2N <- go_name %>% dplyr::filter(GOID %in% sub$go) %>%
-      dplyr::select(GOID, TERM) %>% distinct() %>% setNames(c("term","name"))
-    r <- enricher(
-      gene=fg_use,
-      universe=bg_use,
-      TERM2GENE=T2G,
-      TERM2NAME=T2N,
-      pvalueCutoff=1,
-      pAdjustMethod="BH",
-      minGSSize=MIN_GS,
-      maxGSSize=MAX_GS,
-      qvalueCutoff=1
-    )
-    if (!is.null(r) && nrow(as.data.frame(r)) > 0) {
-      d <- as.data.frame(r)
-      d$ONTOLOGY <- o
-      res_all[[o]] <- d
-    }
-  }
-
-  if (length(res_all) == 0) {
-    res <- empty_result()
-  } else {
-    res <- bind_rows(res_all) %>%
-      dplyr::select(ONTOLOGY, ID, Description, GeneRatio, BgRatio,
-                    pvalue, p.adjust, qvalue, Count, geneID) %>%
-      arrange(p.adjust, pvalue, ID)
-  }
+  go_name <- AnnotationDbi::select(GO.db,keys=unique(wheat_go$go),columns="TERM",keytype="GOID")
+  res <- ora_all(wheat_go$wheat,wheat_go$go,wheat_go$ont,setNames(go_name$TERM,go_name$GOID),
+                 fg_use,bg_use,prefix,opts)
   list(all=res, background=bg_use, foreground=fg_use)
 }
 
@@ -479,8 +382,13 @@ write_result_pair <- function(res, all_path, sig_path) {
 }
 
 DIR <- get_script_dir()
+source(file.path(DIR,"ora.R"))
+opts <- ora_options()
+MIN_GS <- opts$min
+MAX_GS <- opts$max
 DATA_DIR <- normalizePath(file.path(DIR, "..", "data"), mustWork=TRUE)
 
+TAXON_COMPATIBILITY_SHA256 <- check_sha(file.path(DATA_DIR,TAXON_COMPATIBILITY_FILE),TAXON_COMPATIBILITY_SHA256)
 taxon_compatibility <- read_taxon_compatibility(
   file.path(DATA_DIR, TAXON_COMPATIBILITY_FILE)
 )
@@ -517,7 +425,7 @@ write_kv_tsv(
 write_kv_tsv(
   paste0(out_prefix, "_run_metadata.tsv"),
   c(
-    "taego_version","module","scientific_question","primary_mapping","relay_policy",
+    "taego_version","module","foreground_sha256","background_sha256","dplyr","scientific_question","primary_mapping","relay_policy",
     "target_statistical_unit","projection_evidence_primary","projection_excluded_term_primary",
     "reference_evidence_mode","statistical_test","multiple_testing","correction_scope",
     "min_gene_set_size","max_gene_set_size","fdr_cutoff",
@@ -530,14 +438,15 @@ write_kv_tsv(
         "go_taxon_groupings_sha256",
         "wheat_ncbi_taxonomy_sha256",
         "targets",
-    "R","clusterProfiler","GO.db","org.Hs.eg.db","org.Mm.eg.db","AnnotationDbi"
+    "R","qvalue","GO.db","org.Hs.eg.db","org.Mm.eg.db","AnnotationDbi"
   ),
   c(
-    TAEGO_VERSION,"wheat-animal-projection",
+    TAEGO_VERSION,"wheat-mammal",fg_info$sha256,
+    if (is.null(bg_info)) "default" else bg_info$sha256,safe_version("dplyr"),
     "animal_GO_projected_to_orthologous_wheat_then_wheat_space_ORA",
     "direct_OMA_pairwise_orthologs","relay_support_only_not_primary_projection",
     "wheat_gene","IDA|IEP|IGI|IMP|IPI",PROTEIN_BINDING_GO,
-    "allEvidence","hypergeometric_ORA","Benjamini-Hochberg","BP_MF_CC_separate_TGT_calibrated",
+    "allEvidence","hypergeometric_ORA","Benjamini-Hochberg",paste0("per_aspect_",opts$scope),
     MIN_GS,MAX_GS,FDR_CUTOFF,
         "enabled",
         TARGET_TAXON,
@@ -548,20 +457,34 @@ write_kv_tsv(
         GO_TAXON_GROUPINGS_SHA256,
         WHEAT_NCBI_TAXONOMY_SHA256,
         paste(selected_targets, collapse = ","),
-    as.character(getRversion()),safe_version("clusterProfiler"),safe_version("GO.db"),
+    as.character(getRversion()),safe_version("qvalue"),safe_version("GO.db"),
     safe_version("org.Hs.eg.db"),safe_version("org.Mm.eg.db"),safe_version("AnnotationDbi")
   )
 )
 
+any_mapped <- FALSE
 for (species in selected_targets) {
   cat(sprintf("[%s] reading route-separated OMA mapping...\n", species))
   route_path <- file.path(DATA_DIR, sprintf("wheat_mammal_%s_routes.tsv", species))
   if (!file.exists(route_path)) {
     stop("Missing required route-separated mapping table: ", route_path,
-         ". Rebuild TaeGO 1.1 mammalian mappings before running this module.")
+         ". Restore the matching mammalian mappings before running this module.")
   }
+  expected <- c(human="a3716ed8a4364258c8540b2a4f1538eeea4b43c5e1461555fec6db713d7b6cd5",
+                mouse="6a2bb4d45e2e09c298cf55a9b401b5a897047003df4b52f83528fdc1754f6be1")
+  route_sha <- check_sha(route_path,expected[[species]])
   route <- read_route_projection(route_path)
   orgdb <- if (species == "human") org.Hs.eg.db else org.Mm.eg.db
+
+  donors <- unique(route$target_ensembl_gene[route$direct_present & nzchar(route$target_ensembl_gene)])
+  keys_ens <- intersect(donors,keys(orgdb,keytype="ENSEMBL"))
+  if (!length(keys_ens)) stop("No direct Ensembl IDs recognized by OrgDb")
+  bridge <- AnnotationDbi::select(orgdb,keys=keys_ens,columns="ENTREZID",keytype="ENSEMBL")
+  links <- unique(bridge[!is.na(bridge$ENTREZID),c("ENSEMBL","ENTREZID")])
+  degree <- tabulate(match(links$ENSEMBL,donors),nbins=length(donors))
+  write_tsv(data.frame(ENSEMBL=donors,entrez_count=degree,
+                       status=ifelse(degree==0,"missing",ifelse(degree>1,"ambiguous","unique"))),
+            sprintf("%s_%s_donor_bridge.tsv",out_prefix,species))
 
   # Mapping audit for the user's foreground preserves direct and relay evidence.
   mapping_audit <- route %>% dplyr::filter(wheat_v21 %in% foreground) %>% distinct()
@@ -574,7 +497,7 @@ for (species in selected_targets) {
 
   for (evidence_mode in c("experimental","allEvidence")) {
     cat(sprintf("[%s/%s] projecting animal GO to wheat...\n", species, evidence_mode))
-    animal_go <- get_animal_go(orgdb, evidence_mode)
+    animal_go <- get_animal_go(orgdb,evidence_mode,keys_ens)
     projected_raw <- build_projected_wheat_go(route, animal_go)
     projected <- apply_taxon_compatibility(
       projected_raw,
@@ -612,8 +535,7 @@ for (species in selected_targets) {
       taxon_block_in_taxon_wheat_GO_pairs +
       taxon_block_never_in_taxon_wheat_GO_pairs
 
-    foreground_projection_raw <- projected$raw_full %>%
-      dplyr::filter(wheat_v21 %in% foreground)
+    foreground_projection_raw <- expand_foreground(projected$raw_full,foreground,projected_raw$direct,animal_go)
 
     write.table(
       foreground_projection_raw,
@@ -628,14 +550,23 @@ for (species in selected_targets) {
       row.names=FALSE
     )
 
-    foreground_projection <- projected$full %>% dplyr::filter(wheat_v21 %in% foreground)
+    foreground_projection <- expand_foreground(projected$full,foreground,projected_raw$direct,animal_go)
     write.table(
       foreground_projection,
       sprintf("%s_%s_%s_foreground_projected_gene2go.tsv", out_prefix, species, evidence_mode),
       sep="\t", quote=FALSE, row.names=FALSE
     )
 
-    ora <- run_wheat_space_ora(projected$wheat_go, foreground, background_requested)
+    prefix <- sprintf("%s_%s_%s",out_prefix,species,evidence_mode)
+    ora <- run_wheat_space_ora(projected$wheat_go,foreground,background_requested,prefix)
+    support <- projected$full[,c("GO","target_ensembl_gene")]
+    if (!is.null(background_requested)) {
+      support <- support[projected$full$wheat_v21 %in% ora$background,,drop=FALSE]
+    }
+    ora$all <- donor_support(ora$all,foreground_projection,support,ora$foreground)
+    rm(support)
+    any_mapped <- any_mapped || length(ora$foreground)>0
+    if (!length(ora$foreground)) message(prefix,": no mapped foreground; not a negative test")
     all_path <- sprintf("%s_%s_%s_all.csv", out_prefix, species, evidence_mode)
     sig_path <- sprintf("%s_%s_%s_sig.csv", out_prefix, species, evidence_mode)
     n_sig <- write_result_pair(ora$all, all_path, sig_path)
@@ -646,6 +577,7 @@ for (species in selected_targets) {
     write_kv_tsv(
       sprintf("%s_%s_%s_summary.tsv", out_prefix, species, evidence_mode),
       c(
+        "route_sha256","analysis_status","LC_input_count",
         "projection_rows_with_provenance",
         "raw_projection_rows_with_provenance",
         "raw_projected_wheat_GO_pairs",
@@ -659,10 +591,12 @@ for (species in selected_targets) {
         "foreground_unique",
         "foreground_in_effective_background",
         "foreground_unmapped",
-        "tested_GO_terms",
+        "reported_GO_hits",
         "significant_GO_terms_FDR_lt_0.05"
       ),
       c(
+        route_sha,if (!length(ora$foreground)) "NO_MAPPED_FOREGROUND" else if (!nrow(ora$all)) "NO_HITS" else "TESTED",
+        sum(endsWith(foreground,"LC")),
         nrow(projected$full),
         nrow(projected$raw_full),
         raw_projected_wheat_GO_pairs,
@@ -681,12 +615,15 @@ for (species in selected_targets) {
       )
     )
 
+    rm(projected,projected_raw,animal_go,foreground_projection,foreground_projection_raw)
+    invisible(gc())
     cat(sprintf(
-      "  %s/%s: projected wheat-GO=%d, wheat genes=%d, foreground=%d/%d, tested=%d, significant=%d\n",
-      species,evidence_mode,nrow(projected$wheat_go),length(unique(projected$wheat_go$wheat)),
+      "  %s/%s: projected wheat-GO=%d, effective background=%d, foreground=%d/%d, hits=%d, significant=%d\n",
+      species,evidence_mode,taxon_allowed_wheat_GO_pairs,length(ora$background),
       length(ora$foreground),length(foreground),nrow(ora$all),n_sig
     ))
   }
 }
 
+if (!any_mapped) stop("No mapped foreground in any selected analysis; see summary tables.")
 cat("TaeGO animal-derived wheat GO projection analysis completed.\n")

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TAEGO_VERSION="2.0.0"
+TAEGO_VERSION="2.1.0"
+export TAEGO_ADJUST_SCOPE=standard TAEGO_MIN_GS=5 TAEGO_MAX_GS=1200
 
 SOURCE="${BASH_SOURCE[0]}"
 while [[ -L "$SOURCE" ]]; do
@@ -40,7 +41,7 @@ Usage:
 Commands:
   wheat          Wheat GO enrichment
   wheat-mammal   Animal-derived GO projection to wheat + wheat-space enrichment
-  doctor         Check TaeGO runtime and dependencies
+  doctor         Check runtime; --strict requires matching versions
   info           Show TaeGO environment and annotation information
   validate       Verify TaeGO files and data integrity
   citation       Show citation information
@@ -55,7 +56,7 @@ show_wheat_help() {
     cat <<EOF
 TaeGO ${TAEGO_VERSION} - wheat
 
-TGT-calibrated wheat Gene Ontology enrichment using TaeGO's
+Per-aspect wheat Gene Ontology enrichment using TaeGO's
 six-source IWGSC RefSeq v2.1 annotation resource.
 
 Usage:
@@ -68,6 +69,9 @@ Required:
 
 Optional:
   -b, --background FILE     Custom wheat background gene list
+  --adjust-scope MODE       standard (all eligible, default) or legacy (hits)
+  --min-gs N                Minimum background set size (default 5)
+  --max-gs N                Maximum background set size (default 1200)
   -h, --help                Show this help message
 EOF
 }
@@ -89,35 +93,10 @@ Required:
 
 Optional:
   -b, --background FILE     Custom wheat background gene list
+  --adjust-scope MODE       standard (all eligible, default) or legacy (hits)
+  --min-gs N                Minimum background set size (default 5)
+  --max-gs N                Maximum background set size (default 1200)
   -t, --target VALUE        human|mouse|both (default: both)
-  -h, --help                Show this help message
-EOF
-}
-
-show_wheat_species_help() {
-    local species="$1"
-    local label
-    case "$species" in
-        human) label="Human-derived" ;;
-        mouse) label="Mouse-derived" ;;
-        *) return 2 ;;
-    esac
-    cat <<EOF
-TaeGO ${TAEGO_VERSION} - wheat-${species}
-
-${label} experimental GO annotations projected through direct OMA orthology
-to wheat genes, followed by TGT-calibrated wheat-space GO enrichment.
-
-Usage:
-  taego wheat-${species} -i <genes.txt> -o <output_prefix> [options]
-  taego wheat-${species} <genes.txt> -o <output_prefix> [options]  # compatibility
-
-Required:
-  -i, --input FILE          Foreground wheat gene list (IWGSC RefSeq v2.1)
-  -o, --output PREFIX       Output prefix
-
-Optional:
-  -b, --background FILE     Custom wheat background gene list
   -h, --help                Show this help message
 EOF
 }
@@ -149,6 +128,17 @@ parse_wheat_args() {
             -o|--output)
                 [[ $# -ge 2 ]] || { echo "TaeGO: missing value for '$1'" >&2; return 2; }
                 PARSED_OUTPUT="$2"
+                shift 2
+                ;;
+            --adjust-scope|--min-gs|--max-gs)
+                [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; return 2; }
+                if [[ "$1" == --adjust-scope ]]; then
+                    [[ "$2" == standard || "$2" == legacy ]] || { echo "Invalid adjustment scope" >&2; return 2; }
+                    TAEGO_ADJUST_SCOPE="$2"
+                else
+                    [[ "$2" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "Invalid gene-set size" >&2; return 2; }
+                    if [[ "$1" == --min-gs ]]; then TAEGO_MIN_GS="$2"; else TAEGO_MAX_GS="$2"; fi
+                fi
                 shift 2
                 ;;
             -b|--background)
@@ -201,6 +191,17 @@ parse_wheat_mammal_args() {
                 PARSED_OUTPUT="$2"
                 shift 2
                 ;;
+            --adjust-scope|--min-gs|--max-gs)
+                [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; return 2; }
+                if [[ "$1" == --adjust-scope ]]; then
+                    [[ "$2" == standard || "$2" == legacy ]] || { echo "Invalid adjustment scope" >&2; return 2; }
+                    TAEGO_ADJUST_SCOPE="$2"
+                else
+                    [[ "$2" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "Invalid gene-set size" >&2; return 2; }
+                    if [[ "$1" == --min-gs ]]; then TAEGO_MIN_GS="$2"; else TAEGO_MAX_GS="$2"; fi
+                fi
+                shift 2
+                ;;
             -b|--background)
                 [[ $# -ge 2 ]] || { echo "TaeGO: missing value for '$1'" >&2; return 2; }
                 PARSED_BACKGROUND="$2"
@@ -242,6 +243,17 @@ parse_wheat_mammal_args() {
     return 0
 }
 
+prepare_output() {
+    local out="$PARSED_OUTPUT" file
+    mkdir -p -- "$(dirname -- "$out")"
+    for file in "${out}"_{input_summary.tsv,run_metadata.tsv,all.csv,sig.csv,foreground_sources.tsv,animal_filter_summary.tsv,animal_blocked_pairs.tsv,unmapped_genes.txt,unmapped_reasons.tsv,families.tsv,complete} "${out}"_{human,mouse}_*; do
+        if [[ -e "$file" || -L "$file" ]]; then
+            echo "TaeGO: output exists: $file. Choose a new prefix." >&2
+            return 2
+        fi
+    done
+}
+
 run_wheat() {
     shift
     if [[ $# -eq 0 ]]; then show_wheat_help; return 0; fi
@@ -260,11 +272,14 @@ run_wheat() {
 
     local script="$TAEGO_ROOT/scripts/wheat_GO_enrichment.R"
     require_runtime_and_file "$script" || return $?
+    (( TAEGO_MIN_GS <= TAEGO_MAX_GS )) || { echo "min-gs exceeds max-gs" >&2; return 2; }
+    prepare_output
     if [[ -n "$PARSED_BACKGROUND" ]]; then
-        "$RSCRIPT" "$script" "$PARSED_INPUT" "$PARSED_OUTPUT" "$PARSED_BACKGROUND"
+        "$RSCRIPT" --vanilla "$script" "$PARSED_INPUT" "$PARSED_OUTPUT" "$PARSED_BACKGROUND"
     else
-        "$RSCRIPT" "$script" "$PARSED_INPUT" "$PARSED_OUTPUT"
+        "$RSCRIPT" --vanilla "$script" "$PARSED_INPUT" "$PARSED_OUTPUT"
     fi
+    show_version > "${PARSED_OUTPUT}_complete"
 }
 
 run_wheat_mammal() {
@@ -285,53 +300,23 @@ run_wheat_mammal() {
 
     local script="$TAEGO_ROOT/scripts/wheat_mammal_conserved_function.R"
     require_runtime_and_file "$script" || return $?
+    (( TAEGO_MIN_GS <= TAEGO_MAX_GS )) || { echo "min-gs exceeds max-gs" >&2; return 2; }
+    prepare_output
     local bg_arg="-"
     [[ -n "$PARSED_BACKGROUND" ]] && bg_arg="$PARSED_BACKGROUND"
-    "$RSCRIPT" "$script" "$PARSED_INPUT" "$PARSED_OUTPUT" "$bg_arg" "$PARSED_TARGET"
+    "$RSCRIPT" --vanilla "$script" "$PARSED_INPUT" "$PARSED_OUTPUT" "$bg_arg" "$PARSED_TARGET"
+    show_version > "$PARSED_OUTPUT"_complete
 }
-
-# Historical CLI helper retained for source auditability only.
-# It is intentionally not dispatched by TaeGO 2.0.0.
-run_wheat_mammal_species() {
-    local species="$1"
-    shift
-    if [[ $# -eq 0 ]]; then show_wheat_species_help "$species"; return 0; fi
-    if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-        show_wheat_species_help "$species"
-        return 0
-    fi
-    local rc=0
-    parse_wheat_args "$@" || rc=$?
-    [[ "$rc" -eq 10 ]] && { show_wheat_species_help "$species"; return 0; }
-    [[ "$rc" -eq 0 ]] || return "$rc"
-
-    [[ -n "$PARSED_INPUT" ]] || { echo "TaeGO: wheat-${species} requires -i/--input FILE." >&2; return 2; }
-    [[ -n "$PARSED_OUTPUT" ]] || { echo "TaeGO: wheat-${species} requires -o/--output PREFIX." >&2; return 2; }
-    [[ -f "$PARSED_INPUT" ]] || { echo "TaeGO: foreground file not found: $PARSED_INPUT" >&2; return 2; }
-    if [[ -n "$PARSED_BACKGROUND" && ! -f "$PARSED_BACKGROUND" ]]; then
-        echo "TaeGO: background file not found: $PARSED_BACKGROUND" >&2
-        return 2
-    fi
-
-    local script="$TAEGO_ROOT/scripts/wheat_mammal_conserved_function.R"
-    require_runtime_and_file "$script" || return $?
-    local bg_arg="-"
-    [[ -n "$PARSED_BACKGROUND" ]] && bg_arg="$PARSED_BACKGROUND"
-    "$RSCRIPT" "$script" "$PARSED_INPUT" "$PARSED_OUTPUT" "$bg_arg" "$species"
-}
-
-# TaeGO 1.0.0 Part B is preserved under docs/legacy/ for source auditability;
-# no legacy analysis command is exposed by TaeGO 2.0.0.
 
 runtime_report() {
     [[ -n "$RSCRIPT" && -x "$RSCRIPT" ]] || return 1
-    "$RSCRIPT" -e '
+    "$RSCRIPT" --vanilla -e '
 # TAEGO_RUNTIME_REPORT
-pkgs <- c("clusterProfiler","GO.db","dplyr","org.Hs.eg.db","org.Mm.eg.db","AnnotationDbi","GenomeInfoDbData")
-cat("R\\t", as.character(getRversion()), "\\n", sep="")
+pkgs <- c("qvalue","GO.db","dplyr","org.Hs.eg.db","org.Mm.eg.db","AnnotationDbi","GenomeInfoDbData")
+cat("R\t", as.character(getRversion()), "\n", sep="")
 for (p in pkgs) {
   actual <- if (requireNamespace(p, quietly=TRUE)) as.character(packageVersion(p)) else "MISSING"
-  cat(p, "\\t", actual, "\\n", sep="")
+  cat(p, "\t", actual, "\n", sep="")
 }
 ' 2>/dev/null
 }
@@ -369,6 +354,11 @@ run_validate() {
         "$TAEGO_ROOT/data/wheat_union6_propagated_gene2go.tsv"
         "$TAEGO_ROOT/data/wheat_mammal_human_routes.tsv"
         "$TAEGO_ROOT/data/wheat_mammal_mouse_routes.tsv"
+        "$TAEGO_ROOT/scripts/ora.R"
+        "$TAEGO_ROOT/data/wheat_plant_taxon_audit_2024-09-08.tsv"
+        "$TAEGO_ROOT/data/wheat_animal_exclusive_go_2024-09-08.tsv"
+        "$TAEGO_ROOT/data/wheat_go_taxon_compatibility_2024-09-08.tsv"
+        "$TAEGO_ROOT/data/origins.bin.gz"
         "$TAEGO_ROOT/manifest/runtime_versions.tsv"
         "$TAEGO_ROOT/VERSION"
         "$TAEGO_ROOT/SHA256SUMS"
@@ -452,7 +442,10 @@ run_doctor() {
         echo "DOCTOR=FAIL: required runtime components are incomplete" >&2
         return 1
     fi
-    [[ "$mismatch" -eq 0 ]] || echo "DOCTOR_RUNTIME_REFERENCE=MISMATCH"
+    if [[ "$mismatch" -ne 0 ]]; then
+        echo "DOCTOR_RUNTIME_REFERENCE=MISMATCH"
+        if [[ "${2:-}" == --strict ]]; then echo "DOCTOR=FAIL"; return 1; fi
+    fi
     echo "DOCTOR=PASS"
 }
 
@@ -471,7 +464,7 @@ case "${1:-}" in
     -h|--help|"") show_help ;;
     wheat) run_wheat "$@" ;;
     wheat-mammal) run_wheat_mammal "$@" ;;
-    doctor) run_doctor ;;
+    doctor) run_doctor "$@" ;;
     info) run_info ;;
     validate) run_validate ;;
     citation) run_citation ;;
